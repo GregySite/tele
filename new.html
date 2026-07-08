@@ -838,35 +838,39 @@
 	
 
   /* --- 8. MEDIA SESSION API — Boutons ⏮/⏭ du volant / casque Bluetooth ---
-     Quand le son passe par Bluetooth, le téléphone expose les contrôles
-     média à la voiture. On intercepte nexttrack/previoustrack pour changer
-     de chaîne. Le nom de la chaîne s'affiche sur l'écran du volant/autoradio. */
-  function updateMediaSession(channelName) {
-    if (!navigator.mediaSession) return; // Pas supporté → on ignore silencieusement
+     Les handlers sont enregistrés UNE SEULE FOIS au démarrage.
+     On force playbackState = "playing" même pendant le chargement,
+     sinon la voiture coupe les boutons dès que la vidéo n'est pas active. */
 
-    // Nom affiché sur l'autoradio et le volant
+  function initMediaSession() {
+    if (!navigator.mediaSession) return;
+
+    // ⏭ / ⏮ → changer de chaîne, même si la précédente charge encore
+    try { navigator.mediaSession.setActionHandler('nexttrack',     function() { changeChannel(1);  }); } catch(e) {}
+    try { navigator.mediaSession.setActionHandler('previoustrack', function() { changeChannel(-1); }); } catch(e) {}
+    try { navigator.mediaSession.setActionHandler('play',  function() { video.play();  }); } catch(e) {}
+    try { navigator.mediaSession.setActionHandler('pause', function() { video.pause(); }); } catch(e) {}
+
+    // Forcer "playing" dès le départ pour que la voiture garde les boutons actifs
+    try { navigator.mediaSession.playbackState = "playing"; } catch(e) {}
+  }
+
+  // Mettre à jour uniquement le nom de la chaîne (pas les handlers)
+  function updateMediaSession(channelName) {
+    if (!navigator.mediaSession) return;
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title  : channelName,
         artist : 'Greg TV 📺',
         album  : 'Live TV'
       });
+      // Toujours "playing" — même pendant le chargement de la chaîne suivante
+      navigator.mediaSession.playbackState = "playing";
     } catch(e) {}
-
-    // ⏭ Bouton Suivant → chaîne suivante
-    try { navigator.mediaSession.setActionHandler('nexttrack', function() {
-      changeChannel(1);
-    }); } catch(e) {}
-
-    // ⏮ Bouton Précédent → chaîne précédente
-    try { navigator.mediaSession.setActionHandler('previoustrack', function() {
-      changeChannel(-1);
-    }); } catch(e) {}
-
-    // ▶ / ⏸ — on laisse le comportement normal (play/pause la vidéo)
-    try { navigator.mediaSession.setActionHandler('play',  function() { video.play();  }); } catch(e) {}
-    try { navigator.mediaSession.setActionHandler('pause', function() { video.pause(); }); } catch(e) {}
   }
+
+  // Lancer dès le départ
+  initMediaSession();
 
 </script>
 </body>
