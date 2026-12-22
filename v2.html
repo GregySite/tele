@@ -81,7 +81,7 @@
 <body>
   <div id="login-bar">
     <form id="login-form">
-      <input type="text" id="loginUser" name="username" placeholder="Identifiant Annatel" aria-label="Identifiant Annatel" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <input type="text" id="loginUser" name="username" placeholder="Identifiant" aria-label="Identifiant Annatel" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
       <input type="password" id="loginPass" name="password" placeholder="Mot de passe" aria-label="Mot de passe" autocomplete="current-password">
       <button type="submit" id="loginBtn">Connexion</button>
     </form>
@@ -613,6 +613,8 @@
   function showConnected(on) {
     loginForm.style.display = on ? "none" : "flex";
     logoutBtn.style.display = on ? "inline-block" : "none";
+    manualBtn.style.display = on ? "none" : "inline-block";
+    if (on) tokenInput.style.display = "none";
     loginBtn.disabled = false;
   }
 
