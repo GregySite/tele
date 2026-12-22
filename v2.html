@@ -64,6 +64,14 @@
 #close-qr { padding: 10px 20px; background: #cc0000; color: white; border: none; cursor: pointer; border-radius: 5px; font-size: 16px; width: 100%; }
 #tokenStatus { cursor: pointer; font-size: 20px; }
 #login-bar { padding: 8px 10px; flex: none; }
+#channel-list, #video-container { box-sizing: border-box; }
+.channel .epg { font-weight: normal; line-height: 1.35; }
+.epg-now, .epg-next { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.epg-now { font-size: 13px; color: #fff; }
+.epg-bar { height: 4px; margin: 5px 0 4px; background: #444; border-radius: 2px; overflow: hidden; }
+.epg-bar div { height: 100%; background: #e00; }
+.epg-time { color: #bbb; }
+.epg-next { color: #999; margin-top: 3px; }
 #login-form { display: flex; align-items: center; max-width: 620px; margin: 0; }
 #login-bar input { font-size: 16px; height: 40px; padding: 0 10px; margin: 0; box-sizing: border-box; background: #1e1e1e; color: #fff; border: 1px solid #444; border-radius: 6px; -webkit-appearance: none; }
 #login-form input { flex: 1 1 0%; min-width: 0; margin-right: 8px; }
@@ -90,7 +98,7 @@
     <span id="loginMsg" role="status"></span>
     <button type="button" id="logoutBtn" style="display:none">Déconnexion</button>
     <button type="button" id="manualBtn">Token manuel</button>
-    <span class="ver" id="ver">v2.3</span>
+    <span class="ver" id="ver">v2.4</span>
     </div>
     <input type="text" id="tokenInput" placeholder="Entrer le token" aria-label="Token" autocomplete="off" style="display:none">
   </div>
@@ -575,11 +583,8 @@
   });
 
   /* --- 1 bis. CONNEXION ANNATEL (v2) --- */
-  // Identifiant et mot de passe partent directement vers Annatel (HTTPS),
-  // ou via mon relais Cloudflare si Annatel bloque l'appel direct. Le mot de passe n'est jamais enregistré : seule la session l'est.
-  var DIRECT = "https://api-beta.annatel.tv/v1";
-  var RELAY = "https://annatel-login.gregyman.workers.dev";
-  var api = DIRECT; // bascule sur le relais si l'appel direct est bloqué
+  // Identifiant et mot de passe partent directement vers Annatel (HTTPS). Le mot de passe n'est jamais enregistré : seule la session l'est.
+  var API = "https://api-beta.annatel.tv/v1";
   var loginForm = document.getElementById("login-form");
   var loginUser = document.getElementById("loginUser");
   var loginPass = document.getElementById("loginPass");
@@ -592,7 +597,7 @@
   // cb(erreur, data) — erreur : "reseau", "refus" ou "serveur"
   function callApi(method, path, body, session, cb) {
     var x = new XMLHttpRequest();
-    x.open(method, api + path, true);
+    x.open(method, API + path, true);
     x.timeout = 20000;
     if (body) x.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
     if (session) x.setRequestHeader("Authorization", "Bearer " + session);
@@ -602,11 +607,7 @@
       if (x.status === 200 && j && j.code === "OK") cb(null, j.data);
       else cb(x.status >= 500 || x.status === 404 || x.status === 429 ? "serveur" : "refus", null, x.status);
     };
-    x.ontimeout = function() { cb("reseau"); };
-    x.onerror = function() {
-      if (api === DIRECT) { api = RELAY; callApi(method, path, body, session, cb); }
-      else { api = DIRECT; cb("reseau"); }
-    };
+    x.onerror = x.ontimeout = function() { cb("reseau"); };
     x.send(body || null);
   }
 
@@ -640,6 +641,7 @@
   function fetchToken(session, cb) {
     callApi("GET", "/tv/liveWithUrls", null, session, function(err, list, status) {
       if (err) { cb(err, status); return; }
+      liveList = list || [];
       var c = tokenCandidates(list);
       if (!c.length) { cb("sanstoken"); return; }
       (function next(i) {
@@ -657,7 +659,7 @@
   function explain(err, step, status) {
     var n = " [" + step + (status ? " " + status : "") + "]";
     if (err === "refus") return step === "login" ? "Identifiant ou mot de passe refusé." + n : "Session expirée, reconnecte-toi." + n;
-    if (err === "reseau") return "Annatel injoignable, en direct comme via le relais." + n;
+    if (err === "reseau") return "Annatel injoignable, vérifie ta connexion." + n;
     if (err === "sanstoken") return "Connecté, mais aucun token dans la réponse d'Annatel." + n;
     if (err === "tokenrefuse") return "Connecté, mais le flux TV refuse le token." + n;
     return "Erreur côté Annatel, réessaie." + n;
@@ -674,6 +676,7 @@
         showConnected(false);
       } else {
         loginMsg.textContent = "Connecté";
+        startEpg(session);
         showConnected(true);
       }
       if (cb) cb(!err);
@@ -706,6 +709,7 @@
   logoutBtn.onclick = function() {
     localStorage.removeItem("tvV2Session");
     localStorage.removeItem("tvV2Token");
+    stopEpg();
     tokenInput.value = "";
     tokenStatus.textContent = "⏳";
     loginMsg.textContent = "";
@@ -732,13 +736,175 @@
     });
   }
 
-  if (localStorage.getItem("tvV2Session")) openSession(localStorage.getItem("tvV2Session"));
-  else {
-    // Test silencieux, sans identifiant : quel chemin répond ? (affiché à côté de la version)
-    callApi("GET", "/tv/liveWithUrls", null, "test", function(err) {
-      document.getElementById("ver").textContent = "v2.3 " + (err === "reseau" ? "hors ligne" : api === DIRECT ? "direct" : "relais");
-    });
+  /* --- 1 ter. GUIDE TV : en cours, avancement, suivant --- */
+  var liveList = [];
+  var epgTiles = [];     // [{ box, uid }]
+  var epgData = {};      // uid -> { at: date de chargement, p: [{ s, e, t }] } (secondes)
+  var epgQueue = [];
+  var epgBusy = 0;
+  var epgRun = 0;        // change à chaque (dé)connexion : ignore les réponses tardives
+  var epgSession = null;
+  var EPG_KEY = "tvV2Epg";
+
+  function nowSec() { return Math.floor(new Date().getTime() / 1000); }
+
+  function urlKey(u) {
+    var m = (u || "").match(/\/([^\/]+)\.isml\//) || (u || "").match(/annatel\.tv\/(?:tvlive\/)?([^\/]+)\/[^\/]+\.m3u8/);
+    return m ? m[1].toLowerCase() : "";
   }
+  function norm(t) { return String(t || "").toLowerCase().replace(/\+/g, "plus").replace(/[^a-z0-9]/g, ""); }
+
+  // Relie chaque chaîne de la page à son identifiant (uid) chez Annatel
+  function mapTiles() {
+    var ids = {}, i, c, keys, k;
+    function add(key, uid) { if (key && !ids.hasOwnProperty(key)) ids[key] = String(uid); }
+    for (i = 0; i < liveList.length; i++) if (liveList[i] && liveList[i].uid) add(urlKey(liveList[i].url), liveList[i].uid);
+    for (i = 0; i < liveList.length; i++) if (liveList[i] && liveList[i].uid) {
+      add(norm(liveList[i].css_class), liveList[i].uid);
+      add(norm(liveList[i].name), liveList[i].uid);
+    }
+    epgTiles = [];
+    var tiles = document.querySelectorAll(".channel");
+    for (i = 0; i < tiles.length; i++) {
+      c = tiles[i];
+      keys = [urlKey(c.getAttribute("data-url")), norm(c.getAttribute("data-name")), norm(c.querySelector(".channel-name").textContent)];
+      keys.push(keys[0].replace(/hd$/, "")); // TF1 HD = même grille que TF1
+      for (k = 0; k < keys.length; k++) {
+        if (keys[k] && ids.hasOwnProperty(keys[k])) {
+          epgTiles.push({ box: c.querySelector(".epg"), uid: ids[keys[k]] });
+          break;
+        }
+      }
+    }
+  }
+
+  function toSec(v) {
+    var n = Number(v);
+    if (isNaN(n)) n = Date.parse(v) / 1000;
+    return n > 1e11 ? Math.floor(n / 1000) : n;
+  }
+
+  function findNow(uid) {
+    var d = epgData[uid], t = nowSec(), out = { cur: null, next: null }, i;
+    if (!d) return out;
+    for (i = 0; i < d.p.length; i++) {
+      if (d.p[i].s <= t && d.p[i].e > t) out.cur = d.p[i];
+      else if (d.p[i].s > t) { out.next = d.p[i]; break; }
+    }
+    return out;
+  }
+
+  function dayStr(offset) { return new Date(new Date().getTime() + offset * 86400000).toISOString().substring(0, 10); }
+
+  function loadEpg(uid, done) {
+    var run = epgRun, days = [0, 1, -1], seen = {}, all = [];
+    (function step(n) {
+      callApi("GET", "/epg/program?uid=" + encodeURIComponent(uid) + "&date=" + dayStr(days[n]), null, epgSession, function(err, list, status) {
+        if (run !== epgRun) return;
+        if (err === "reseau" || status === 401 || status === 403) { done(); return; }
+        var i, s, e, t = nowSec();
+        list = list && list.length ? list : [];
+        for (i = 0; i < list.length; i++) {
+          s = toSec(list[i].start); e = toSec(list[i].stop);
+          if (!(e > s) || e <= t || seen[s]) continue;
+          seen[s] = 1;
+          all.push({ s: s, e: e, t: String(list[i].title || "Sans titre") });
+        }
+        all.sort(function(a, b) { return a.s - b.s; });
+        epgData[uid] = { at: t, p: all };
+        var f = findNow(uid);
+        // Fin de journée : le programme suivant est dans la grille du lendemain
+        if ((n === 0 && (!f.cur || !f.next)) || (n === 1 && !f.cur)) { step(n + 1); return; }
+        done();
+      });
+    })(0);
+  }
+
+  function pump() {
+    while (epgBusy < 4 && epgQueue.length) {
+      epgBusy++;
+      (function(uid, run) {
+        loadEpg(uid, function() {
+          if (run !== epgRun) return;
+          epgBusy--;
+          renderEpg();
+          if (!epgBusy && !epgQueue.length) {
+            try { localStorage.setItem(EPG_KEY, JSON.stringify(epgData)); } catch (e) {}
+          }
+          pump();
+        });
+      })(epgQueue.shift(), epgRun);
+    }
+  }
+
+  // Recharge seulement les chaînes dont la grille est épuisée (au plus 1 fois / 30 min)
+  function refreshEpg() {
+    if (!epgSession || document.hidden) return;
+    renderEpg();
+    if (epgBusy || epgQueue.length) return;
+    var asked = {}, i, uid, d, f;
+    for (i = 0; i < epgTiles.length; i++) {
+      uid = epgTiles[i].uid;
+      if (asked[uid]) continue;
+      asked[uid] = 1;
+      d = epgData[uid]; f = findNow(uid);
+      if (!d || ((!f.cur || !f.next) && nowSec() - d.at > 1800)) epgQueue.push(uid);
+    }
+    pump();
+  }
+
+  function hhmm(sec) {
+    var d = new Date(sec * 1000), h = d.getHours(), m = d.getMinutes();
+    return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
+  }
+
+  function line(box, cls, text) {
+    var el = document.createElement("div");
+    el.className = cls;
+    el.textContent = text;
+    box.appendChild(el);
+    return el;
+  }
+
+  function renderEpg() {
+    var t = nowSec(), i, f, box, bar, fill, left;
+    for (i = 0; i < epgTiles.length; i++) {
+      box = epgTiles[i].box;
+      f = findNow(epgTiles[i].uid);
+      box.innerHTML = "";
+      if (f.cur) {
+        line(box, "epg-now", f.cur.t).title = f.cur.t;
+        bar = line(box, "epg-bar", "");
+        fill = document.createElement("div");
+        fill.style.width = Math.round(100 * (t - f.cur.s) / (f.cur.e - f.cur.s)) + "%";
+        bar.appendChild(fill);
+        left = Math.ceil((f.cur.e - t) / 60);
+        line(box, "epg-time", hhmm(f.cur.s) + " – " + hhmm(f.cur.e) + " · reste " + (left >= 60 ? Math.floor(left / 60) + " h " + (left % 60 < 10 ? "0" : "") + left % 60 : left + " min"));
+      }
+      if (f.next) line(box, "epg-next", "Ensuite " + hhmm(f.next.s) + " · " + f.next.t).title = f.next.t;
+    }
+  }
+
+  function startEpg(session) {
+    epgRun++; epgBusy = 0; epgQueue = [];
+    epgSession = session;
+    try { epgData = JSON.parse(localStorage.getItem(EPG_KEY)) || {}; } catch (e) { epgData = {}; }
+    mapTiles();
+    refreshEpg();
+  }
+
+  function stopEpg() {
+    epgRun++; epgBusy = 0; epgQueue = [];
+    epgSession = null; epgData = {};
+    localStorage.removeItem(EPG_KEY);
+    for (var i = 0; i < epgTiles.length; i++) epgTiles[i].box.innerHTML = "";
+    epgTiles = [];
+  }
+
+  setInterval(refreshEpg, 30000);
+  document.addEventListener("visibilitychange", refreshEpg);
+
+  if (localStorage.getItem("tvV2Session")) openSession(localStorage.getItem("tvV2Session"));
 
   /* --- 2. GESTION DU PLAYER --- */
 
