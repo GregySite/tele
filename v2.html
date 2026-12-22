@@ -929,13 +929,7 @@
       out.push(t.name + " [" + t.key + "] → " + (why.length ? why.join(" ; ") : "non reliée"));
     }
     for (i = 0; i < liveList.length; i++) if (liveList[i] && !used[String(liveList[i].uid)]) miss.push(liveList[i].name + " [" + urlKey(liveList[i].url) + "/" + liveList[i].css_class + "] " + liveList[i].uid);
-    box.textContent = "Sans programme (" + out.length + "/" + epgTiles.length + ")
-" + out.join("
-") + "
-
-Chaînes Annatel absentes de la page (" + miss.length + "/" + liveList.length + ")
-" + miss.join("
-");
+    box.textContent = "Sans programme (" + out.length + "/" + epgTiles.length + ")\n" + out.join("\n") + "\n\nChaînes Annatel absentes de la page (" + miss.length + "/" + liveList.length + ")\n" + miss.join("\n");
     box.style.display = "block";
   };
 
