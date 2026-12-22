@@ -65,6 +65,8 @@
 #tokenStatus { cursor: pointer; font-size: 20px; }
 #login-bar { padding: 8px 10px; flex: none; }
 #channel-list, #video-container { box-sizing: border-box; }
+#diag { font-size: 12px; color: #ccc; white-space: pre-wrap; max-height: 50vh; overflow: auto; background: #1e1e1e; padding: 10px; margin: 6px 0; }
+#login-bar .ver { cursor: pointer; padding: 10px 0; }
 .channel .epg { font-weight: normal; line-height: 1.35; }
 .epg-now, .epg-next { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .epg-now { font-size: 13px; color: #fff; }
@@ -98,8 +100,9 @@
     <span id="loginMsg" role="status"></span>
     <button type="button" id="logoutBtn" style="display:none">Déconnexion</button>
     <button type="button" id="manualBtn">Token manuel</button>
-    <span class="ver" id="ver">v2.4</span>
+    <span class="ver" id="ver">v2.5</span>
     </div>
+    <pre id="diag" style="display:none"></pre>
     <input type="text" id="tokenInput" placeholder="Entrer le token" aria-label="Token" autocomplete="off" style="display:none">
   </div>
 
@@ -744,7 +747,8 @@
   var epgBusy = 0;
   var epgRun = 0;        // change à chaque (dé)connexion : ignore les réponses tardives
   var epgSession = null;
-  var EPG_KEY = "tvV2Epg";
+  var EPG_KEY = "tvV2Epg2";
+  localStorage.removeItem("tvV2Epg");
 
   function nowSec() { return Math.floor(new Date().getTime() / 1000); }
 
@@ -757,7 +761,11 @@
   // Relie chaque chaîne de la page à son identifiant (uid) chez Annatel
   function mapTiles() {
     var ids = {}, i, c, keys, k;
-    function add(key, uid) { if (key && !ids.hasOwnProperty(key)) ids[key] = String(uid); }
+    function add(key, uid) { 
+      if (!key) return;
+      if (!ids.hasOwnProperty(key)) ids[key] = [];
+      if (ids[key].indexOf(String(uid)) === -1) ids[key].push(String(uid));
+    }
     for (i = 0; i < liveList.length; i++) if (liveList[i] && liveList[i].uid) add(urlKey(liveList[i].url), liveList[i].uid);
     for (i = 0; i < liveList.length; i++) if (liveList[i] && liveList[i].uid) {
       add(norm(liveList[i].css_class), liveList[i].uid);
@@ -769,13 +777,24 @@
       c = tiles[i];
       keys = [urlKey(c.getAttribute("data-url")), norm(c.getAttribute("data-name")), norm(c.querySelector(".channel-name").textContent)];
       keys.push(keys[0].replace(/hd$/, "")); // TF1 HD = même grille que TF1
+      // Une chaîne peut exister en plusieurs exemplaires chez Annatel : on garde tous les candidats
+      var uids = [], j, l;
       for (k = 0; k < keys.length; k++) {
-        if (keys[k] && ids.hasOwnProperty(keys[k])) {
-          epgTiles.push({ box: c.querySelector(".epg"), uid: ids[keys[k]] });
-          break;
-        }
+        l = keys[k] && ids.hasOwnProperty(keys[k]) ? ids[keys[k]] : [];
+        for (j = 0; j < l.length; j++) if (uids.indexOf(l[j]) === -1) uids.push(l[j]);
       }
+      epgTiles.push({ box: c.querySelector(".epg"), uids: uids, name: c.querySelector(".channel-name").textContent, key: keys[0] });
     }
+  }
+
+  function tileNow(tile) {
+    var best = { cur: null, next: null }, i, f;
+    for (i = 0; i < tile.uids.length; i++) {
+      f = findNow(tile.uids[i]);
+      if (f.cur) return f;
+      if (f.next && !best.next) best = f;
+    }
+    return best;
   }
 
   function toSec(v) {
@@ -797,21 +816,26 @@
   function dayStr(offset) { return new Date(new Date().getTime() + offset * 86400000).toISOString().substring(0, 10); }
 
   function loadEpg(uid, done) {
-    var run = epgRun, days = [0, 1, -1], seen = {}, all = [];
+    var run = epgRun, days = [0, 1, -1], seen = {}, all = [], got = 0, last = 0, bad = "";
     (function step(n) {
       callApi("GET", "/epg/program?uid=" + encodeURIComponent(uid) + "&date=" + dayStr(days[n]), null, epgSession, function(err, list, status) {
         if (run !== epgRun) return;
-        if (err === "reseau" || status === 401 || status === 403) { done(); return; }
+        if (err) bad = err + " " + (status || "");
+        if (err === "reseau" || status === 401 || status === 403 || status === 429) {
+          if (!epgData[uid]) epgData[uid] = { at: nowSec(), p: [], err: bad, n: got };
+          done(); return;
+        }
         var i, s, e, t = nowSec();
         list = list && list.length ? list : [];
         for (i = 0; i < list.length; i++) {
           s = toSec(list[i].start); e = toSec(list[i].stop);
+          got++; if (e > last) last = e;
           if (!(e > s) || e <= t || seen[s]) continue;
           seen[s] = 1;
           all.push({ s: s, e: e, t: String(list[i].title || "Sans titre") });
         }
         all.sort(function(a, b) { return a.s - b.s; });
-        epgData[uid] = { at: t, p: all };
+        epgData[uid] = { at: t, p: all, n: got, last: last, err: bad };
         var f = findNow(uid);
         // Fin de journée : le programme suivant est dans la grille du lendemain
         if ((n === 0 && (!f.cur || !f.next)) || (n === 1 && !f.cur)) { step(n + 1); return; }
@@ -821,7 +845,7 @@
   }
 
   function pump() {
-    while (epgBusy < 4 && epgQueue.length) {
+    while (epgBusy < 3 && epgQueue.length) {
       epgBusy++;
       (function(uid, run) {
         loadEpg(uid, function() {
@@ -842,13 +866,17 @@
     if (!epgSession || document.hidden) return;
     renderEpg();
     if (epgBusy || epgQueue.length) return;
-    var asked = {}, i, uid, d, f;
+    var asked = {}, i, uid, d;
     for (i = 0; i < epgTiles.length; i++) {
-      uid = epgTiles[i].uid;
-      if (asked[uid]) continue;
-      asked[uid] = 1;
-      d = epgData[uid]; f = findNow(uid);
-      if (!d || ((!f.cur || !f.next) && nowSec() - d.at > 1800)) epgQueue.push(uid);
+      var tn = tileNow(epgTiles[i]), full = tn.cur && tn.next, j;
+      for (j = 0; j < epgTiles[i].uids.length; j++) {
+        uid = epgTiles[i].uids[j];
+        if (asked[uid]) continue;
+        asked[uid] = 1;
+        d = epgData[uid];
+        // Erreur : nouvel essai après 2 min. Grille vide ou épuisée : après 30 min.
+        if (!d || (!full && nowSec() - d.at > (d.err ? 120 : 1800))) epgQueue.push(uid);
+      }
     }
     pump();
   }
@@ -870,7 +898,7 @@
     var t = nowSec(), i, f, box, bar, fill, left;
     for (i = 0; i < epgTiles.length; i++) {
       box = epgTiles[i].box;
-      f = findNow(epgTiles[i].uid);
+      f = tileNow(epgTiles[i]);
       box.innerHTML = "";
       if (f.cur) {
         line(box, "epg-now", f.cur.t).title = f.cur.t;
@@ -884,6 +912,32 @@
       if (f.next) line(box, "epg-next", "Ensuite " + hhmm(f.next.s) + " · " + f.next.t).title = f.next.t;
     }
   }
+
+  // Appui sur le numéro de version : pourquoi certaines chaînes n'ont pas de guide
+  document.getElementById("ver").onclick = function() {
+    var box = document.getElementById("diag"), out = [], miss = [], i, j, t, f, d, used = {};
+    if (box.style.display === "block") { box.style.display = "none"; return; }
+    for (i = 0; i < epgTiles.length; i++) {
+      t = epgTiles[i]; f = tileNow(t);
+      for (j = 0; j < t.uids.length; j++) used[t.uids[j]] = 1;
+      if (f.cur) continue;
+      var why = [];
+      for (j = 0; j < t.uids.length; j++) {
+        d = epgData[t.uids[j]];
+        why.push(t.uids[j] + ": " + (!d ? "pas encore chargé" : d.n + " prog." + (d.last ? ", fin " + new Date(d.last * 1000).toLocaleString() : "") + (d.err ? ", erreur " + d.err : "")));
+      }
+      out.push(t.name + " [" + t.key + "] → " + (why.length ? why.join(" ; ") : "non reliée"));
+    }
+    for (i = 0; i < liveList.length; i++) if (liveList[i] && !used[String(liveList[i].uid)]) miss.push(liveList[i].name + " [" + urlKey(liveList[i].url) + "/" + liveList[i].css_class + "] " + liveList[i].uid);
+    box.textContent = "Sans programme (" + out.length + "/" + epgTiles.length + ")
+" + out.join("
+") + "
+
+Chaînes Annatel absentes de la page (" + miss.length + "/" + liveList.length + ")
+" + miss.join("
+");
+    box.style.display = "block";
+  };
 
   function startEpg(session) {
     epgRun++; epgBusy = 0; epgQueue = [];
