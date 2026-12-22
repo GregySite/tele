@@ -76,7 +76,7 @@
 </head>
 <body>
   <div id="login-bar">
-    <span class="ver">v2.1</span>
+    <span class="ver" id="ver">v2.2</span>
     <form id="login-form">
       <input type="text" id="loginUser" name="username" placeholder="Identifiant Annatel" aria-label="Identifiant Annatel" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
       <input type="password" id="loginPass" name="password" placeholder="Mot de passe" aria-label="Mot de passe" autocomplete="current-password">
@@ -569,9 +569,11 @@
   });
 
   /* --- 1 bis. CONNEXION ANNATEL (v2) --- */
-  // Identifiant et mot de passe passent par mon relais Cloudflare (HTTPS),
-  // car Annatel bloque les appels directs depuis un autre site. Le mot de passe n'est jamais enregistré : seule la session l'est.
-  var API = "https://annatel-login.gregyman.workers.dev";
+  // Identifiant et mot de passe partent directement vers Annatel (HTTPS),
+  // ou via mon relais Cloudflare si Annatel bloque l'appel direct. Le mot de passe n'est jamais enregistré : seule la session l'est.
+  var DIRECT = "https://api-beta.annatel.tv/v1";
+  var RELAY = "https://annatel-login.gregyman.workers.dev";
+  var api = DIRECT; // bascule sur le relais si l'appel direct est bloqué
   var loginForm = document.getElementById("login-form");
   var loginUser = document.getElementById("loginUser");
   var loginPass = document.getElementById("loginPass");
@@ -584,7 +586,7 @@
   // cb(erreur, data) — erreur : "reseau", "refus" ou "serveur"
   function callApi(method, path, body, session, cb) {
     var x = new XMLHttpRequest();
-    x.open(method, API + path, true);
+    x.open(method, api + path, true);
     x.timeout = 20000;
     if (body) x.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
     if (session) x.setRequestHeader("Authorization", "Bearer " + session);
@@ -594,7 +596,11 @@
       if (x.status === 200 && j && j.code === "OK") cb(null, j.data);
       else cb(x.status >= 500 || x.status === 404 || x.status === 429 ? "serveur" : "refus", null, x.status);
     };
-    x.onerror = x.ontimeout = function() { cb("reseau"); };
+    x.ontimeout = function() { cb("reseau"); };
+    x.onerror = function() {
+      if (api === DIRECT) { api = RELAY; callApi(method, path, body, session, cb); }
+      else { api = DIRECT; cb("reseau"); }
+    };
     x.send(body || null);
   }
 
@@ -643,7 +649,7 @@
   function explain(err, step, status) {
     var n = " [" + step + (status ? " " + status : "") + "]";
     if (err === "refus") return step === "login" ? "Identifiant ou mot de passe refusé." + n : "Session expirée, reconnecte-toi." + n;
-    if (err === "reseau") return "Relais Cloudflare injoignable." + n;
+    if (err === "reseau") return "Annatel injoignable, en direct comme via le relais." + n;
     if (err === "sanstoken") return "Connecté, mais aucun token dans la réponse d'Annatel." + n;
     if (err === "tokenrefuse") return "Connecté, mais le flux TV refuse le token." + n;
     return "Erreur côté Annatel, réessaie." + n;
@@ -719,6 +725,12 @@
   }
 
   if (localStorage.getItem("tvV2Session")) openSession(localStorage.getItem("tvV2Session"));
+  else {
+    // Test silencieux, sans identifiant : quel chemin répond ? (affiché à côté de la version)
+    callApi("GET", "/tv/liveWithUrls", null, "test", function(err) {
+      document.getElementById("ver").textContent = "v2.2 " + (err === "reseau" ? "hors ligne" : api === DIRECT ? "direct" : "relais");
+    });
+  }
 
   /* --- 2. GESTION DU PLAYER --- */
 
