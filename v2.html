@@ -63,29 +63,35 @@
 #qrcode-display { display: flex; justify-content: center; margin-bottom: 15px; }
 #close-qr { padding: 10px 20px; background: #cc0000; color: white; border: none; cursor: pointer; border-radius: 5px; font-size: 16px; width: 100%; }
 #tokenStatus { cursor: pointer; font-size: 20px; }
-#login-bar { padding: 6px 10px; }
-#login-bar .ver { font-size: 10px; color: #888; }
-#login-form { display: inline; }
-#login-bar input { font-size: 16px; padding: 6px 8px; margin: 3px 2px; width: 170px; max-width: 42%; box-sizing: border-box; background: #1e1e1e; color: #fff; border: 1px solid #444; border-radius: 5px; }
-#login-bar button { font-size: 14px; padding: 8px 12px; margin: 3px 2px; background: #333; color: #fff; border: none; border-radius: 5px; cursor: pointer; }
-#login-bar #loginBtn { background: #c00; }
+#login-bar { padding: 8px 10px; flex: none; }
+#login-form { display: flex; align-items: center; max-width: 620px; margin: 0; }
+#login-bar input { font-size: 16px; height: 40px; padding: 0 10px; margin: 0; box-sizing: border-box; background: #1e1e1e; color: #fff; border: 1px solid #444; border-radius: 6px; -webkit-appearance: none; }
+#login-form input { flex: 1 1 0%; min-width: 0; margin-right: 8px; }
+#login-bar button { font-size: 14px; font-family: inherit; height: 40px; padding: 0 12px; margin: 0; background: #333; color: #fff; border: none; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+#login-form #loginBtn { flex: none; background: #c00; }
 #login-bar button[disabled] { opacity: .5; }
-#login-bar #manualBtn { background: none; color: #999; text-decoration: underline; padding: 8px 4px; }
+#login-info { display: flex; align-items: center; max-width: 620px; min-height: 40px; }
+#loginMsg { flex: 1 1 0%; min-width: 0; margin: 0 8px; }
+#login-bar #manualBtn { background: none; color: #999; text-decoration: underline; padding: 0 0 0 10px; }
+#login-bar .ver { font-size: 10px; color: #888; margin-left: 10px; white-space: nowrap; }
+#tokenInput { width: 100%; max-width: 620px; }
 #loginMsg { font-size: 14px; color: #ccc; }
   </style>
 </head>
 <body>
   <div id="login-bar">
-    <span class="ver" id="ver">v2.2</span>
     <form id="login-form">
       <input type="text" id="loginUser" name="username" placeholder="Identifiant Annatel" aria-label="Identifiant Annatel" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
       <input type="password" id="loginPass" name="password" placeholder="Mot de passe" aria-label="Mot de passe" autocomplete="current-password">
       <button type="submit" id="loginBtn">Connexion</button>
     </form>
+    <div id="login-info">
     <span id="tokenStatus">⏳</span>
     <span id="loginMsg" role="status"></span>
     <button type="button" id="logoutBtn" style="display:none">Déconnexion</button>
     <button type="button" id="manualBtn">Token manuel</button>
+    <span class="ver" id="ver">v2.3</span>
+    </div>
     <input type="text" id="tokenInput" placeholder="Entrer le token" aria-label="Token" autocomplete="off" style="display:none">
   </div>
 
@@ -605,7 +611,7 @@
   }
 
   function showConnected(on) {
-    loginForm.style.display = on ? "none" : "inline";
+    loginForm.style.display = on ? "none" : "flex";
     logoutBtn.style.display = on ? "inline-block" : "none";
     loginBtn.disabled = false;
   }
@@ -710,7 +716,7 @@
   };
 
   manualBtn.onclick = function() {
-    tokenInput.style.display = tokenInput.style.display === "none" ? "inline-block" : "none";
+    tokenInput.style.display = tokenInput.style.display === "none" ? "block" : "none";
   };
 
   // Token expiré en pleine lecture : on le renouvelle et on relance (1 fois/min max)
@@ -728,7 +734,7 @@
   else {
     // Test silencieux, sans identifiant : quel chemin répond ? (affiché à côté de la version)
     callApi("GET", "/tv/liveWithUrls", null, "test", function(err) {
-      document.getElementById("ver").textContent = "v2.2 " + (err === "reseau" ? "hors ligne" : api === DIRECT ? "direct" : "relais");
+      document.getElementById("ver").textContent = "v2.3 " + (err === "reseau" ? "hors ligne" : api === DIRECT ? "direct" : "relais");
     });
   }
 
