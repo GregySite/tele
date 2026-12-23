@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Token Viewer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body {
+      background: #121212;
+      color: white;
+      font-family: Arial, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      margin: 0;
+      flex-direction: column;
+    }
+    input, button {
+      padding: 10px;
+      font-size: 16px;
+      margin: 5px;
+    }
+    .token-box {
+      background: #1e1e1e;
+      padding: 15px 25px;
+      border-radius: 8px;
+      font-size: 18px;
+      margin-top: 20px;
+    }
+    #msg { color: red; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div id="auth">
+    <input type="password" id="pass" placeholder="Mot de passe" />
+    <button onclick="check()">Valider</button>
+    <p id="msg"></p>
+  </div>
+
+  <div id="main" style="display:none;">
+    <div class="token-box" id="output">🔄 Chargement du token...</div>
+  </div>
+
+  <script>
+    const CORRECT_PASSWORD = ""; // 🔒 À personnaliser
+
+    function check() {
+      const input = document.getElementById("pass").value;
+      const msg = document.getElementById("msg");
+      if (input === CORRECT_PASSWORD) {
+        document.getElementById("auth").style.display = "none";
+        document.getElementById("main").style.display = "block";
+        loadToken();
+      } else {
+        msg.textContent = "⛔ Mot de passe incorrect.";
+      }
+    }
+
+    function loadToken() {
+      const jwt = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.eyJ1aWQiOiJjNDNkMWJmZTA0ZDMyZTIzNGI2YWI5ZmNjZjNlNzQyMyIsImxvZ2luIjoiNjE4ODEiLCJsZXZlbCI6IkZSRUUiLCJleHBpcmF0aW9uIjoiMjAyNS0wNi0xOVQxMTo1NTowNS4wMDBaIiwiaWF0IjoxNzUwMzMzNTY5LCJleHAiOjE3NTA1MDYzNjl9.TNhh0bAqp9AGSAVIP595RWu0rxC18yVbkBeBkeyHk1Wzmu6QnOGFRHrUtRsZQjwETu7X45b5rf4ktTPAnfLrGQ";
+
+      fetch("https://api-beta.annatel.tv/v1/tv/liveWithUrls", {
+        headers: {
+          "Authorization": "Bearer " + jwt
+        }
+      })
+      .then(res => res.json())
+      .then(data => {
+        const url = data?.data?.[0]?.url || "";
+const match = url.match(/token=([\w\-]+)/);
+
+if (match) {
+  const fullToken = match[1];
+  const shortenedToken = fullToken.substring(fullToken.indexOf("-") + 1); // retire tout avant le 1er tiret
+  document.getElementById("output").textContent = `✅ Token : ${shortenedToken}`;
+} else {
+  document.getElementById("output").textContent = "❌ Token non trouvé.";
+}
+      })
+      .catch(() => {
+        document.getElementById("output").textContent = "❌ Erreur de requête.";
+      });
+    }
+  </script>
+</body>
+</html>
